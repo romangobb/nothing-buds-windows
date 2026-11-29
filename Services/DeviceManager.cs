@@ -31,9 +31,12 @@ public sealed class DeviceManager : INotifyPropertyChanged, IDisposable
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? Changed;
+    /// <summary>A connected device's control link dropped (walked away, case closed, phone took it).</summary>
+    public event Action<EarDevice>? LinkLost;
 
     private System.Threading.Timer? _watchdog;
     private readonly SemaphoreSlim _watchdogGate = new(1, 1);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _connecting = new();
     private bool _disposed;
 
     public DeviceManager() { Load(); }
@@ -41,6 +44,7 @@ public sealed class DeviceManager : INotifyPropertyChanged, IDisposable
     private void OnLinkLost(EarDevice dev)
     {
         Changed?.Invoke(); // refresh status/controls immediately
+        try { LinkLost?.Invoke(dev); } catch { }
         _ = ReconnectSoonAsync(dev.Mac);
     }
 
@@ -124,9 +128,10 @@ public sealed class DeviceManager : INotifyPropertyChanged, IDisposable
         catch { }
     }
 
-    public void Remember(string mac, string name, string baseModel = "B172")
+    public void Remember(string mac, string name, string? baseModel = null)
     {
         mac = BluetoothEndPoint.Normalize(mac);
+        baseModel ??= DeviceCatalog.Resolve(name).ModelId;
         string keepColor = _remembered.FirstOrDefault(d => d.Mac == mac)?.SelectedColor ?? "";
         bool keepLatency = _remembered.FirstOrDefault(d => d.Mac == mac)?.LatencyOn ?? false;
         _remembered.RemoveAll(d => d.Mac == mac);
@@ -198,6 +203,14 @@ public sealed class DeviceManager : INotifyPropertyChanged, IDisposable
 
     private async Task TryConnectAsync(RememberedDevice r, CancellationToken ct, int timeoutMs = 8000)
     {
+        // Only one control connection per buds: skip if a connect is already running.
+        if (!_connecting.TryAdd(r.Mac, 0)) return;
+        try { await TryConnectCoreAsync(r, ct, timeoutMs); }
+        finally { _connecting.TryRemove(r.Mac, out _); }
+    }
+
+    private async Task TryConnectCoreAsync(RememberedDevice r, CancellationToken ct, int timeoutMs)
+    {
         var existing = ConnectedDevices.FirstOrDefault(d => d.Mac == r.Mac);
         if (existing != null)
         {
@@ -237,6 +250,10 @@ public sealed class DeviceManager : INotifyPropertyChanged, IDisposable
         catch (Exception ex) { Log.Info($"Connect failed {r.Mac}: {ex.Message}"); dev.Dispose(); }
         Changed?.Invoke();
     }
+
+    /// <summary>When this device last finished connecting (UTC), for walk-away checks.</summary>
+    public DateTime LastConnectedAt(string mac) =>
+        _remembered.FirstOrDefault(d => d.Mac == BluetoothEndPoint.Normalize(mac))?.LastConnected ?? DateTime.MinValue;
 
     private void Touch(string mac)
     {
@@ -284,6 +301,8 @@ public sealed class DeviceManager : INotifyPropertyChanged, IDisposable
 
     public async Task<EarDevice?> AddAndConnectAsync(ScannedDevice scanned, CancellationToken ct = default)
     {
+        string mac = BluetoothEndPoint.Normalize(scanned.Mac);
+        if (!_connecting.TryAdd(mac, 0)) return null; // already connecting
         StartWatchdog();
         Remember(scanned.Mac, scanned.Name);
         var dev = new EarDevice(scanned.Mac, scanned.Name);
@@ -304,6 +323,7 @@ public sealed class DeviceManager : INotifyPropertyChanged, IDisposable
             State = $"Connect failed: {ex.Message}";
             return null;
         }
+        finally { _connecting.TryRemove(mac, out _); }
     }
 
     public void SetActive(string mac)

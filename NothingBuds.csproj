@@ -2,13 +2,14 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows</TargetFramework>
+    <!-- Windows 10 2004+ API surface: Bluetooth LE scanning for the find-my-buds radar -->
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
+    <Version>1.1.1</Version>
     <AssemblyName>NothingBuds</AssemblyName>
     <RootNamespace>NothingBuds</RootNamespace>
     <!-- Single-file publish ready; tray autostart handled at runtime -->

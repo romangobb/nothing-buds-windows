@@ -3,3 +3,4 @@ obj/
 publish/
 installer/*.exe
 .vs/
+.taste-skill/

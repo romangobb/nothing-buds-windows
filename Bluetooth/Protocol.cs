@@ -101,6 +101,15 @@ public static class Cmd
     public const ushort RespAdvancedEq = 0x404C; // 16460
     public const ushort EventEarFit = 0xE00D;  // 57357
     public const ushort RingAck = 0x7002;      // 28674, empty ACK to F002 (side unknown)
+    public const ushort GestureAck = 0x7003;   // 28675, empty ACK to F003
+    // Dual connection (multipoint), per ear-web dual_connect.js / bluetooth_socket.js
+    public const ushort DualRead = 0xC027;      // 49191 -> 0x4027 [enabled]
+    public const ushort RespDual = 0x4027;
+    public const ushort DualList = 0xC028;      // 49192 [startIndex] -> 0x4028
+    public const ushort RespDualList = 0x4028;
+    public const ushort SetDual = 0xF01A;       // 61466 [1|0]
+    public const ushort DualConnect = 0xF01B;   // 61467 [1 connect|0 disconnect, mac x6]
+    public const ushort EventDual = 0xE00E;     // 57358 [connected, mac x6, ...]
 }
 
 /// <summary>Custom-EQ 3-band float codec, ported from ear-web

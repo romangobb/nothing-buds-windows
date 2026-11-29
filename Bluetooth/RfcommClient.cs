@@ -70,6 +70,30 @@ public sealed class BluetoothEndPoint : System.Net.EndPoint
     }
 }
 
+/// <summary>The Nothing control channel differs per model, so try the known
+/// ones in order and remember whichever answered for each MAC.</summary>
+public static class ControlChannels
+{
+    // 15: CMF Buds Pro 2 (B172), 6: CMF Buds 2a (B185), both live-verified.
+    private static readonly int[] Known = { 15, 6 };
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _byMac = new();
+
+    // Model -> channel it is known to use, tried first so connect skips a timeout.
+    private static readonly Dictionary<string, int> _byModel = new() { ["B172"] = 15, ["B185"] = 6 };
+
+    public static IEnumerable<int> For(string mac, string? modelId = null)
+    {
+        mac = BluetoothEndPoint.Normalize(mac);
+        int first = _byMac.TryGetValue(mac, out int ch) ? ch
+            : modelId != null && _byModel.TryGetValue(modelId, out int m) ? m : Known[0];
+        yield return first;
+        foreach (int k in Known) if (k != first) yield return k;
+    }
+
+    public static void Remember(string mac, int channel) =>
+        _byMac[BluetoothEndPoint.Normalize(mac)] = channel;
+}
+
 /// <summary>Blocking RFCOMM socket with background reader, frame reassembly and opId sequencing.</summary>
 public sealed class RfcommClient : IDisposable
 {

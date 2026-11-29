@@ -41,7 +41,7 @@ and no internet connection.
 
 ## Requirements
 
-- Windows 10 or 11 with Bluetooth
+- Windows 10 (version 2004 or later) or 11 with Bluetooth
 - Your earbuds, paired once in Windows Bluetooth settings (case open, hold the
   setup button ~2 s until it blinks white, then *Add device*)
 - [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)
@@ -108,7 +108,9 @@ is not CMF Buds Pro 2. Protocol notes live in [PROTOCOL.md](PROTOCOL.md) if you
 want to help with new models or features.
 
 The app deliberately has **zero third-party dependencies** — please keep it that
-way, and keep the build working offline.
+way. The only download is Microsoft's own Windows API reference pack
+(`net9.0-windows10.0.19041.0`, used for the Bluetooth LE radar); `dotnet restore`
+fetches it once, and offline builds work after that.
 
 ## License
 
