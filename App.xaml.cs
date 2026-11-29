@@ -95,6 +95,19 @@ public partial class App : System.Windows.Application
         _audioSwitch = new AudioAutoSwitch(Devices);
         _walkAway = new WalkAwayLock(Devices);
         _autoPause = new AutoPause(Devices);
+        // Ear detection and the case matter on EVERY connected pair, not just the one on screen.
+        Devices.ConnectedDevices.CollectionChanged += (_, ev) =>
+        {
+            foreach (NothingBuds.Bluetooth.EarDevice d in ev.NewItems ?? Array.Empty<object>())
+                d.PropertyChanged += (snd, pe) =>
+                {
+                    if (snd is NothingBuds.Bluetooth.EarDevice dd && pe.PropertyName is "Connected" or "ChargingLeft" or "ChargingRight" or "BothWorn")
+                    {
+                        string prop = pe.PropertyName!;
+                        Dispatcher.BeginInvoke(() => _autoPause?.OnDeviceChanged(dd, prop));
+                    }
+                };
+        };
         _autoPause.Notice += msg => Dispatcher.BeginInvoke(() =>
         {
             var d = Devices.ActiveDevice;
@@ -347,11 +360,6 @@ public partial class App : System.Windows.Application
             Usage.RecordBattery(bd);
         if (e.PropertyName is "BatteryLeft" or "BatteryRight" or "ChargingLeft" or "ChargingRight" or "Connected")
             Dispatcher.BeginInvoke(UpdateTrayText);
-        if (s is NothingBuds.Bluetooth.EarDevice ad && e.PropertyName is "Connected" or "ChargingLeft" or "ChargingRight")
-        {
-            string p = e.PropertyName!;
-            Dispatcher.BeginInvoke(() => _autoPause?.OnDeviceChanged(ad, p));
-        }
         if (e.PropertyName == "Connected" && Devices.ActiveDevice?.Connected == true)
         {
             _linkUpAt = DateTime.UtcNow;

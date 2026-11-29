@@ -194,6 +194,42 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
         if (added > 0 && _dualDevices.Count < _dualTotal) RequestDualList(reset: false);
     }
 
+    /// <summary>Asks for the battery and waits for any reply frame.</summary>
+    private bool AnswersWithin(int ms)
+    {
+        using var got = new ManualResetEventSlim(false);
+        void H(ushort c, byte[] p) => got.Set();
+        _rf.FrameReceived += H;
+        try
+        {
+            _rf.Send(Cmd.Battery);
+            return got.Wait(ms);
+        }
+        catch { return false; }
+        finally { _rf.FrameReceived -= H; }
+    }
+
+    // ----- ear detection -----
+    private bool? _bothWorn;
+    /// <summary>True with both buds in the ears, false when either is out, null until the buds say.</summary>
+    public bool? BothWorn { get => _bothWorn; private set => Set(ref _bothWorn, value); }
+
+    private void ParseWear(byte[] p)
+    {
+        if (p.Length < 3 || !Profile.HasInEar) return;
+        bool anyOut = false, anyReported = false;
+        for (int i = 0; i < p[0] && 2 + i * 2 < p.Length; i++)
+        {
+            byte side = p[1 + i * 2], st = p[2 + i * 2];
+            if (side is not (2 or 3)) continue;       // 0 = padding / case
+            anyReported = true;
+            if ((st & 0x08) == 0) anyOut = true; // bit 3 = this bud is in an ear
+        }
+        if (!anyReported) return;
+        Services.Log.Info($"Wear: {(anyOut ? "a bud is out" : "both buds in")} ({Convert.ToHexString(p)})");
+        BothWorn = !anyOut;
+    }
+
     /// <summary>Touch controls as reported by the buds: (side, gesture) -> action code.</summary>
     private Dictionary<(byte side, byte control, byte gesture), byte> _gestures = new();
     public IReadOnlyDictionary<(byte side, byte control, byte gesture), byte> GestureMap => _gestures;
@@ -322,6 +358,15 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
                 try
                 {
                     _rf.Connect(Mac, ch, timeoutMs);
+                    // Some channels accept the connection but never answer (on the CMF Buds
+                    // Pro 2 the service lookup can land on one). Only a reply counts.
+                    if (!AnswersWithin(2000))
+                    {
+                        _rf.Disconnect();
+                        NothingBuds.Services.Log.Info($"Channel {ch} on {Mac} connected but stayed silent, trying the next");
+                        last = new System.IO.IOException($"Channel {ch} on {Mac} is silent");
+                        continue;
+                    }
                     ControlChannels.Remember(Mac, _rf.Channel);
                     NothingBuds.Services.Log.Info(ch < 0
                         ? $"Connected {Mac} via service lookup (RFCOMM channel {_rf.Channel})"
@@ -478,6 +523,9 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
                     OnPropertyChanged(nameof(GesturesSupported));
                     break;
                 case Cmd.GestureAck:
+                    break;
+                case Cmd.EventWear:
+                    ParseWear(p);
                     break;
                 case Cmd.RespDual:
                     if (p.Length >= 1)

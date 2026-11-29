@@ -85,7 +85,8 @@ public sealed class BluetoothEndPoint : System.Net.EndPoint
 public static class ControlChannels
 {
     // 15: CMF Buds Pro 2 (B172), 6: CMF Buds 2a (B185), both live-verified.
-    private static readonly int[] Known = { 15, 6 };
+    // 15: CMF Buds Pro 2 (original author), 16: CMF Buds Pro 2 (B172, a second unit), 6: CMF Buds 2a.
+    private static readonly int[] Known = { 15, 16, 6 };
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _byMac = new();
 
     // Model -> channel it is known to use, tried first so connect skips a timeout.

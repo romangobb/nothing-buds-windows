@@ -45,6 +45,13 @@ public sealed class AutoPause
             if (!_inCase) _ = ResumeAsync("the buds are back");
             return;
         }
+        if (prop == "BothWorn" && d.BothWorn is bool worn)
+        {
+            // Real ear detection (buds that have the sensor): the most precise signal.
+            if (!worn) _ = PauseAllAsync("a bud came out of your ear");
+            else _ = ResumeAsync("both buds are back in");
+            return;
+        }
         if (prop is not ("ChargingLeft" or "ChargingRight")) return;
         bool inCase = d.ChargingLeft || d.ChargingRight;
         if (DateTime.UtcNow < _settleUntil) { _inCase = inCase; return; }

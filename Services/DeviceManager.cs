@@ -75,13 +75,36 @@ public sealed class DeviceManager : INotifyPropertyChanged, IDisposable
                 {
                     var live = ConnectedDevices.FirstOrDefault(d => d.Mac == r.Mac);
                     if (live != null && live.Connected) continue;
+                    // Buds Windows itself can't see (in the case, out of range) are left alone:
+                    // paging an absent device every few seconds ties up the Bluetooth radio
+                    // and makes other buds fail to connect.
+                    if (AudioDevices.BudsOutput(r.Name) is { Active: false }) continue;
                     await TryConnectAsync(r, CancellationToken.None, 4000);
                 }
+                await AutoAddAsync();
                 UpdateState();
             }
             catch (Exception ex) { Log.Info($"Watchdog: {ex.Message}"); }
         }
         finally { _watchdogGate.Release(); }
+    }
+
+    private DateTime _autoAddAt = DateTime.MinValue;
+
+    /// <summary>Nothing/CMF buds that are paired and connected to Windows but not in the
+    /// list yet are added by themselves, so a new pair shows up without "Add device".</summary>
+    private async Task AutoAddAsync()
+    {
+        if (DateTime.UtcNow - _autoAddAt < TimeSpan.FromSeconds(10)) return;
+        _autoAddAt = DateTime.UtcNow;
+        foreach (var p in PairedScanner.GetPairedDevices())
+        {
+            if (IsRemembered(p.Mac)) continue;
+            if (DeviceCatalog.Resolve(p.Name) == DeviceCatalog.Generic) continue;
+            if (AudioDevices.BudsOutput(p.Name)?.Active != true) continue;
+            Log.Info($"Auto-adding {p.Name} ({p.Mac}): connected to Windows");
+            await AddAndConnectAsync(p);
+        }
     }
 
     private void UpdateState()

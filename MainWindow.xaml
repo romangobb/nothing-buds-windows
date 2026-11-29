@@ -482,7 +482,7 @@
                                 <CheckBox x:Name="PauseRemoveCheck" Checked="AppSetting_Changed" Unchecked="AppSetting_Changed">
                                     <StackPanel>
                                         <TextBlock Text="Pause everything when I take them off" FontSize="13" Foreground="White"/>
-                                        <TextBlock Text="A bud in the case or the buds disconnecting pauses every app; taking them out plays again" Style="{StaticResource Meta}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Uses ear detection on buds that have it, otherwise the case and disconnects. Plays again when they're back." Style="{StaticResource Meta}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </CheckBox>
                                 <CheckBox x:Name="GameModeCheck" Checked="AppSetting_Changed" Unchecked="AppSetting_Changed">

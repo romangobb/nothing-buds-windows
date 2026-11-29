@@ -48,7 +48,9 @@ public static class NothingPacket
         // Asymmetry (live-verified): requests CRC-cover header+payload,
         // but buds' responses CRC-cover the payload only (empty => 0xFFFF).
         ushort want = (ushort)(frame[8 + len] | (frame[8 + len + 1] << 8));
-        if (Crc16.Modbus(frame.Slice(8, len)) != want) return false;
+        // Two checksum styles exist in the wild: the CMF Buds 2a covers the payload only;
+        // the CMF Buds Pro 2 (B172, this unit) covers header + payload like requests do.
+        if (Crc16.Modbus(frame.Slice(8, len)) != want && Crc16.Modbus(frame.Slice(0, 8 + len)) != want) return false;
         command = (ushort)(frame[3] | (frame[4] << 8));
         opId = frame[7];
         payload = frame.Slice(8, len).ToArray();
@@ -102,6 +104,10 @@ public static class Cmd
     public const ushort EventEarFit = 0xE00D;  // 57357
     public const ushort RingAck = 0x7002;      // 28674, empty ACK to F002 (side unknown)
     public const ushort GestureAck = 0x7003;   // 28675, empty ACK to F003
+    // Wear (ear detection) push, live-captured on CMF Buds Pro 2 (B172):
+    // [count, (side 3=right|2=left|4=case, state) x count]. Across every capture
+    // (0x81 0x82 0x84 0x89 0x8A 0x8C 0x0C) bit 3 (0x08) marks a bud that is in an ear.
+    public const ushort EventWear = 0xE002;
     // Dual connection (multipoint), per ear-web dual_connect.js / bluetooth_socket.js
     public const ushort DualRead = 0xC027;      // 49191 -> 0x4027 [enabled]
     public const ushort RespDual = 0x4027;
