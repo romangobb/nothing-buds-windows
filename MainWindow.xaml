@@ -238,7 +238,7 @@
                                     <TextBlock Text="Less audio delay for games and video" Style="{StaticResource Meta}"/>
                                 </StackPanel>
                             </CheckBox>
-                            <CheckBox x:Name="InEarCheck" Checked="InEar_Changed" Unchecked="InEar_Changed"
+                            <CheckBox x:Name="InEarCheck" Visibility="Collapsed" Checked="InEar_Changed" Unchecked="InEar_Changed"
                                       Content="In-ear detection"/>
                             <CheckBox x:Name="PersonalAncCheck" Checked="PersonalAnc_Changed"
                                       Unchecked="PersonalAnc_Changed" Visibility="Collapsed" Content="Personalised ANC"/>
@@ -258,7 +258,7 @@
                             <ItemsControl x:Name="AutoStatus">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <DockPanel Height="30">
+                                        <DockPanel Height="26">
                                             <TextBlock DockPanel.Dock="Right" Text="{Binding Item2}" FontSize="13"
                                                        Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
                                             <TextBlock Text="{Binding Item1}" FontSize="13" VerticalAlignment="Center"/>
@@ -477,6 +477,12 @@
                                     <StackPanel>
                                         <TextBlock Text="Switch Windows sound to the buds" FontSize="13" Foreground="White"/>
                                         <TextBlock Text="The moment they connect" Style="{StaticResource Meta}"/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <CheckBox x:Name="PauseRemoveCheck" Checked="AppSetting_Changed" Unchecked="AppSetting_Changed">
+                                    <StackPanel>
+                                        <TextBlock Text="Pause everything when I take them off" FontSize="13" Foreground="White"/>
+                                        <TextBlock Text="A bud in the case or the buds disconnecting pauses every app; taking them out plays again" Style="{StaticResource Meta}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </CheckBox>
                                 <CheckBox x:Name="GameModeCheck" Checked="AppSetting_Changed" Unchecked="AppSetting_Changed">

@@ -59,8 +59,8 @@ public static class DeviceCatalog
         new("B163", "CMF Buds Pro", new[]{"Buds Pro"},
             true, true, false, false, false, EqHint.Legacy,
             "ear_corsola", new[]{"Black","Orange","White"}, false),
-        new("B164", "CMF Neckband Pro", new[]{"Neckband Pro"},
-            true, false, false, false, false, EqHint.Legacy,
+        new("B164", "CMF Neckband Pro", new[]{"Neckband Pro", "CMF Neckband Pro"},
+            true, false, true, false, false, EqHint.Legacy,
             "crobat", new[]{"Black","White"}, true),
         new("B168", "CMF Buds", new[]{"CMF Buds"},
             true, true, true, false, false, EqHint.Listening,
@@ -87,7 +87,7 @@ public static class DeviceCatalog
         new("B185", "CMF Buds 2a", new[]{"CMF Buds 2a"},
             true, false, true, false, false, EqHint.Listening,
             "hoothoot", new[]{"Black","White","Orange"}, false),
-        new("B173", "Nothing Ear (3)", new[]{"Nothing Ear (3)"},
+        new("B173", "Nothing Ear (3)", new[]{"Nothing Ear (3)", "Ear (3)"},
             true, true, true, true, false, EqHint.Listening,
             null, [], false),
         new("B190", "Nothing Ear (3a)", new[]{"Nothing Ear (3a)"},
@@ -96,8 +96,8 @@ public static class DeviceCatalog
         new("B193", "CMF Buds Neo", new[]{"CMF Buds Neo","Buds Neo"},
             true, false, true, false, false, EqHint.Listening,
             null, [], false),
-        new("B170", "Nothing Headphone (1)", new[]{"Nothing Headphone (1)"},
-            true, false, false, false, false, EqHint.Listening,
+        new("B170", "Nothing Headphone (1)", new[]{"Nothing Headphone (1)", "Headphone (1)"},
+            true, false, true, false, false, EqHint.Listening,
             null, [], true),
         new("B175", "CMF Headphone Pro", new[]{"CMF Headphone Pro"},
             true, false, false, false, false, EqHint.Listening,
@@ -106,7 +106,10 @@ public static class DeviceCatalog
         new("B186", "Nothing Headphone (a)", new[]{"Nothing Headphone (a)"},
             true, false, true, false, false, EqHint.Listening,
             "elekid", new[]{"Black","Grey"}, true),
-        new("B189", "CMF Clip Pro", new[]{"CMF Clip Pro"},
+        new("B192", "Nothing Headphone (1) Pro", new[]{"Nothing Headphone (1) Pro", "Headphone (1) Pro"},
+            true, false, false, false, false, EqHint.Listening,
+            null, [], true),
+        new("B189", "CMF Clip Pro", new[]{"CMF Clip Pro", "Clip Pro"},
             false, false, true, false, false, EqHint.Listening,
             null, [], false),
     };
@@ -115,18 +118,50 @@ public static class DeviceCatalog
         string.Join(" ", s.Trim().ToLowerInvariant().Split(
             (char[])null!, StringSplitOptions.RemoveEmptyEntries));
 
+    /// <summary>Exact name first; then the longest known name contained in it, so
+    /// "CMF Buds 2a (Deep)" or "Nothing Ear (a) 7F3A" still resolve; "Buds 2 Plus"
+    /// beats "Buds 2" because longer names win.</summary>
     public static DeviceProfile Resolve(string? friendlyName)
     {
-        if (!string.IsNullOrWhiteSpace(friendlyName))
-        {
-            string n = Norm(friendlyName);
-            foreach (var p in All)
-                foreach (var b in p.BtNames)
-                    if (Norm(b) == n) return p;
-        }
-        return Generic;
+        if (string.IsNullOrWhiteSpace(friendlyName)) return Generic;
+        string n = Norm(friendlyName);
+        foreach (var p in All)
+            foreach (var b in p.BtNames)
+                if (Norm(b) == n) return p;
+        DeviceProfile? best = null; int bestLen = 0;
+        foreach (var p in All)
+            foreach (var b in p.BtNames)
+            {
+                string nb = Norm(b);
+                if (nb.Length > bestLen && n.Contains(nb)) { best = p; bestLen = nb.Length; }
+            }
+        return best ?? Generic;
     }
 
-    public static DeviceProfile ByModel(string modelId) =>
-        All.FirstOrDefault(p => p.ModelId == modelId) ?? Generic;
+    /// <summary>Second model IDs that share a profile (colour or regional variants).</summary>
+    private static readonly Dictionary<string, string> Aliases = new()
+    {
+        ["B183"] = "B162", // Ear (a)
+        ["B187"] = "B172", ["B195"] = "B172", // CMF Buds Pro 2
+        ["B197"] = "B179", // CMF Buds 2
+        ["B201"] = "B173", // Ear (3)
+        ["B198"] = "B186", // Headphone (a)
+    };
+
+    public static DeviceProfile ByModel(string modelId)
+    {
+        if (Aliases.TryGetValue(modelId, out var baseId)) modelId = baseId;
+        return All.FirstOrDefault(p => p.ModelId == modelId) ?? Generic;
+    }
+
+    /// <summary>Every model this build knows, for the Devices page.</summary>
+    public static IReadOnlyList<DeviceProfile> Models => All;
+
+    /// <summary>Ultra bass on these has three steps (wire 0 / 5 / 10), not five.</summary>
+    public static bool ThreeStageBass(string modelId) =>
+        modelId is "B189" or "B186" or "B198" or "B195" or "B197";
+
+    /// <summary>Headphones and the neckband ring as one body (device 6).</summary>
+    public static bool SingleBody(string modelId) =>
+        ByModel(modelId).ModelId is "B170" or "B164" or "B175" or "B186" or "B192";
 }

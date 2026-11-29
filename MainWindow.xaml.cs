@@ -677,6 +677,7 @@ public partial class MainWindow : Window
             Tuple.Create("Smart auto-ANC", On(s.SmartAnc)),
             Tuple.Create("PC remote", On(s.RemoteMode)),
             Tuple.Create("Sound follows the buds", On(s.AutoSwitchAudio)),
+            Tuple.Create("Pause when taken off", On(s.PauseOnRemove)),
             Tuple.Create("Walk-away lock", On(s.WalkAwayLock)),
             Tuple.Create("Per-app profiles", s.AppProfiles.Count == 0 ? "None" : $"{s.AppProfiles.Count} app{(s.AppProfiles.Count == 1 ? "" : "s")}"),
         };
@@ -1004,10 +1005,19 @@ public partial class MainWindow : Window
     }
 
     // ----- touch controls -----
-    private readonly Dictionary<(byte side, byte gesture), ComboBox> _gestureCombos = new();
+    private readonly Dictionary<(byte side, byte control, byte gesture), ComboBox> _gestureCombos = new();
+    private GestureFamily? _gestureFamily;
 
-    private void BuildGestureGrid()
+    private void BuildGestureGrid() { } // built per model in SyncGestures
+
+    /// <summary>Rows = the model's gestures; columns = Left/Right buds, or one column for
+    /// one-body devices (headphones, neckband).</summary>
+    private void BuildGestureGridFor(GestureFamily fam)
     {
+        GestureGrid.Children.Clear();
+        GestureGrid.RowDefinitions.Clear();
+        _gestureCombos.Clear();
+        GestureGrid.ColumnDefinitions[2].Width = fam.SingleBody ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         void Header(string text, int col)
         {
             var t = new TextBlock { Text = text, Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush"),
@@ -1016,23 +1026,25 @@ public partial class MainWindow : Window
             GestureGrid.Children.Add(t);
         }
         GestureGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Header("Left", 1); Header("Right", 2);
+        if (fam.SingleBody) Header("Control", 1);
+        else { Header("Left", 1); Header("Right", 2); }
         int row = 1;
-        foreach (var kind in Gestures.Kinds)
+        var sides = fam.SingleBody ? new[] { (Gestures.Body, 1) } : new[] { (Gestures.Left, 1), (Gestures.Right, 2) };
+        foreach (var kind in fam.Kinds)
         {
             GestureGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var label = new TextBlock { Text = kind.Label, VerticalAlignment = VerticalAlignment.Center,
                                         Margin = new Thickness(0, 0, 12, 6) };
             Grid.SetRow(label, row); Grid.SetColumn(label, 0);
             GestureGrid.Children.Add(label);
-            foreach (var (side, col) in new[] { (Gestures.Left, 1), (Gestures.Right, 2) })
+            foreach (var (side, col) in sides)
             {
                 var cb = new ComboBox { ItemsSource = kind.Actions, Margin = new Thickness(4, 0, 4, 6),
                                         Tag = (side, kind) };
                 cb.SelectionChanged += Gesture_Changed;
                 Grid.SetRow(cb, row); Grid.SetColumn(cb, col);
                 GestureGrid.Children.Add(cb);
-                _gestureCombos[(side, kind.Code)] = cb;
+                _gestureCombos[(side, kind.Control, kind.Code)] = cb;
             }
             row++;
         }
@@ -1042,12 +1054,16 @@ public partial class MainWindow : Window
     {
         GestureCard.Visibility = d.GesturesSupported ? Visibility.Visible : Visibility.Collapsed;
         GestureNone.Visibility = d.GesturesSupported ? Visibility.Collapsed : Visibility.Visible;
+        GestureNone.Text = d.GestureFamily == null
+            ? $"Touch controls for the {d.Profile.MarketingName} aren't mapped yet."
+            : "Reading the controls from the buds…";
         if (!d.GesturesSupported) return;
-        foreach (var kind in Gestures.Kinds)
-            foreach (byte side in new[] { Gestures.Left, Gestures.Right })
+        var fam = d.GestureFamily!;
+        if (!ReferenceEquals(fam, _gestureFamily)) { BuildGestureGridFor(fam); _gestureFamily = fam; }
+        foreach (var ((side, control, gesture), cb) in _gestureCombos)
             {
-                var cb = _gestureCombos[(side, kind.Code)];
-                if (d.GestureMap.TryGetValue((side, kind.Code), out byte code))
+                var kind = (GestureKind)((ValueTuple<byte, GestureKind>)cb.Tag).Item2;
+                if (d.GestureMap.TryGetValue((side, control, gesture), out byte code))
                 {
                     cb.IsEnabled = true;
                     var opt = kind.Actions.FirstOrDefault(a => a.Code == code);
@@ -1063,9 +1079,9 @@ public partial class MainWindow : Window
         var dev = _devices.ActiveDevice;
         if (dev == null || cb.Tag is not ValueTuple<byte, GestureKind> tag) return;
         var (side, kind) = tag;
-        if (dev.GestureMap.TryGetValue((side, kind.Code), out byte cur) && cur == action.Code) return;
-        Log.Info($"Gesture {(side == Gestures.Left ? "L" : "R")} {kind.Label} -> {action.Label}");
-        await dev.SetGestureAsync(side, kind.Code, action.Code);
+        if (dev.GestureMap.TryGetValue((side, kind.Control, kind.Code), out byte cur) && cur == action.Code) return;
+        Log.Info($"Gesture {(side == Gestures.Left ? "L" : side == Gestures.Right ? "R" : "body")} {kind.Label} -> {action.Label}");
+        await dev.SetGestureAsync(side, kind.Control, kind.Code, action.Code);
     }
 
     // ----- app settings -----
@@ -1081,6 +1097,7 @@ public partial class MainWindow : Window
         s.SmartAnc = SmartAncCheck.IsChecked == true;
         s.RemoteMode = RemoteCheck.IsChecked == true;
         s.GameMode = GameModeCheck.IsChecked == true;
+        s.PauseOnRemove = PauseRemoveCheck.IsChecked == true;
         s.Overlay = OverlayCheck.IsChecked == true;
         s.Widget = WidgetCheck.IsChecked == true;
         s.HearingGuard = HearingCheck.IsChecked == true;
@@ -1253,6 +1270,7 @@ public partial class MainWindow : Window
             SmartAncCheck.IsChecked = s.SmartAnc;
             RemoteCheck.IsChecked = s.RemoteMode;
             GameModeCheck.IsChecked = s.GameMode;
+            PauseRemoveCheck.IsChecked = s.PauseOnRemove;
             OverlayCheck.IsChecked = s.Overlay;
             WidgetCheck.IsChecked = s.Widget;
             HearingCheck.IsChecked = s.HearingGuard;

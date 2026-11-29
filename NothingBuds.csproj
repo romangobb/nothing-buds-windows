@@ -16,6 +16,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The custom installer is its own project (Setup\NothingBudsSetup.csproj) -->
+    <Compile Remove="Setup\**" />
+    <Page Remove="Setup\**" />
+    <None Remove="Setup\**" />
+    <EmbeddedResource Remove="Setup\**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Nothing brand fonts extracted from the official app -->
     <Resource Include="Assets\Fonts\*.otf" />
     <Resource Include="Assets\Fonts\*.ttf" />

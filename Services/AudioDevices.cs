@@ -184,6 +184,31 @@ public static class AudioDevices
         [PreserveSig] int GetPeakValue(out float peak);
     }
 
+    /// <summary>Left/right channel levels (0..1) of one output; 1/1 is normal.</summary>
+    public static bool SetBalance(string endpointId, float left, float right)
+    {
+        var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        try
+        {
+            if (en.GetDevice(endpointId, out var dev) != 0) return false;
+            try
+            {
+                var iid = typeof(IAudioEndpointVolume).GUID;
+                dev.Activate(ref iid, 0x17, IntPtr.Zero, out object v);
+                var vol = (IAudioEndpointVolume)v;
+                vol.GetChannelCount(out uint n);
+                bool ok = n >= 2
+                    && vol.SetChannelVolumeLevelScalar(0, Math.Clamp(left, 0, 1), Guid.Empty) == 0
+                    && vol.SetChannelVolumeLevelScalar(1, Math.Clamp(right, 0, 1), Guid.Empty) == 0;
+                Marshal.ReleaseComObject(v);
+                return ok;
+            }
+            finally { Marshal.ReleaseComObject(dev); }
+        }
+        catch { return false; }
+        finally { Marshal.ReleaseComObject(en); }
+    }
+
     /// <summary>What is playing through one output right now: the peak sample (0..1),
     /// the endpoint volume in dB, and whether that volume is applied in the buds
     /// (absolute volume) rather than already in the sample. False when it can't be read.</summary>

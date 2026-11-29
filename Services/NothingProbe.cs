@@ -13,8 +13,7 @@ public static class NothingProbe
         {
             if (await ProbeChannelAsync(mac, ch, timeoutMs))
             {
-                ControlChannels.Remember(mac, ch);
-                Log.Info($"Probe {mac}: Nothing device on channel {ch}");
+                Log.Info($"Probe {mac}: Nothing device ({(ch < 0 ? "service lookup" : $"channel {ch}")})");
                 return true;
             }
         }
@@ -35,8 +34,11 @@ public static class NothingProbe
             await Task.Run(() => rf.Connect(mac, channel, Math.Min(timeoutMs, 4000)));
             rf.Send(Cmd.Battery);
             using var cts = new CancellationTokenSource(timeoutMs);
+            bool ok;
             using (cts.Token.Register(() => tcs.TrySetResult(false)))
-                return await tcs.Task;
+                ok = await tcs.Task;
+            if (ok) ControlChannels.Remember(mac, rf.Channel);
+            return ok;
         }
         catch { return false; }
     }

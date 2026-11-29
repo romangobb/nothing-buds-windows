@@ -15,6 +15,7 @@ public partial class App : System.Windows.Application
     private AppProfiles? _profiles;
     private AudioAutoSwitch? _audioSwitch;
     private WalkAwayLock? _walkAway;
+    private AutoPause? _autoPause;
     public SmartAnc SmartAnc { get; private set; } = null!;
     public MediaRemote Remote { get; private set; } = null!;
     public BudsRadar Radar { get; } = new();
@@ -93,6 +94,22 @@ public partial class App : System.Windows.Application
         weekly.Start();
         _audioSwitch = new AudioAutoSwitch(Devices);
         _walkAway = new WalkAwayLock(Devices);
+        _autoPause = new AutoPause(Devices);
+        _autoPause.Notice += msg => Dispatcher.BeginInvoke(() =>
+        {
+            var d = Devices.ActiveDevice;
+            if (!AppSettings.Current.Overlay || _main?.IsActive == true) return;
+            _overlay ??= new ChangeOverlay();
+            _overlay.Flash(msg, d?.Profile.MarketingName ?? "NothingBuds");
+        });
+        // One-time: an earlier head-tracking test may have left the buds' L/R balance shifted.
+        if (!AppSettings.Current.BalanceResetDone)
+        {
+            foreach (var r in Devices.Remembered)
+                if (AudioDevices.BudsOutput(r.Name)?.Id is string id) AudioDevices.SetBalance(id, 1, 1);
+            AppSettings.Current.BalanceResetDone = true;
+            AppSettings.Current.Save();
+        }
         Remote.Feedback += msg => Dispatcher.Invoke(() =>
             _tray?.ShowBalloonTip(1500, "NothingBuds", msg, System.Windows.Forms.ToolTipIcon.None));
         ApplyToggles();
@@ -330,6 +347,11 @@ public partial class App : System.Windows.Application
             Usage.RecordBattery(bd);
         if (e.PropertyName is "BatteryLeft" or "BatteryRight" or "ChargingLeft" or "ChargingRight" or "Connected")
             Dispatcher.BeginInvoke(UpdateTrayText);
+        if (s is NothingBuds.Bluetooth.EarDevice ad && e.PropertyName is "Connected" or "ChargingLeft" or "ChargingRight")
+        {
+            string p = e.PropertyName!;
+            Dispatcher.BeginInvoke(() => _autoPause?.OnDeviceChanged(ad, p));
+        }
         if (e.PropertyName == "Connected" && Devices.ActiveDevice?.Connected == true)
         {
             _linkUpAt = DateTime.UtcNow;

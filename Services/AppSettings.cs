@@ -74,6 +74,8 @@ public sealed class AppSettings
     public bool WeeklyReport { get; set; } = true;
     public string? LastReportWeek { get; set; }        // ISO week the Sunday notice was shown
     public bool GameMode { get; set; }
+    public bool PauseOnRemove { get; set; } = true;    // pause all media when buds go in the case / disconnect
+    public bool BalanceResetDone { get; set; }         // one-time: undo the head-tracking test's L/R balance
     public List<Scene> Scenes { get; set; } = Scene.Defaults();
 
     private static readonly string File_ = Path.Combine(

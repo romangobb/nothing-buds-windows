@@ -195,9 +195,10 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>Touch controls as reported by the buds: (side, gesture) -> action code.</summary>
-    private Dictionary<(byte side, byte gesture), byte> _gestures = new();
-    public IReadOnlyDictionary<(byte side, byte gesture), byte> GestureMap => _gestures;
-    public bool GesturesSupported => Gestures.IsSupported(BaseModel) && _gestures.Count > 0;
+    private Dictionary<(byte side, byte control, byte gesture), byte> _gestures = new();
+    public IReadOnlyDictionary<(byte side, byte control, byte gesture), byte> GestureMap => _gestures;
+    public GestureFamily? GestureFamily => Gestures.For(BaseModel);
+    public bool GesturesSupported => GestureFamily != null && _gestures.Count > 0;
 
     // Hero images + colorways.
     private string _color = "";
@@ -321,8 +322,10 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
                 try
                 {
                     _rf.Connect(Mac, ch, timeoutMs);
-                    ControlChannels.Remember(Mac, ch);
-                    NothingBuds.Services.Log.Info($"Connected {Mac} on RFCOMM channel {ch}");
+                    ControlChannels.Remember(Mac, _rf.Channel);
+                    NothingBuds.Services.Log.Info(ch < 0
+                        ? $"Connected {Mac} via service lookup (RFCOMM channel {_rf.Channel})"
+                        : $"Connected {Mac} on RFCOMM channel {ch}");
                     return;
                 }
                 catch (Exception ex) when (ex is System.IO.IOException or TimeoutException)
@@ -532,24 +535,24 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
         if (c.HasValue) { BatteryCase = c; ChargingCase = cc; }
     }
 
-    private static Dictionary<(byte, byte), byte> ParseGestures(byte[] p)
+    private static Dictionary<(byte, byte, byte), byte> ParseGestures(byte[] p)
     {
-        var map = new Dictionary<(byte, byte), byte>();
+        var map = new Dictionary<(byte, byte, byte), byte>();
         if (p.Length < 1) return map;
         for (int i = 0; i < p[0]; i++)
         {
             int o = 1 + i * 4;
             if (o + 3 >= p.Length) break;
-            map[(p[o], p[o + 2])] = p[o + 3]; // side, (common), gesture, action
+            map[(p[o], p[o + 1], p[o + 2])] = p[o + 3]; // device, control, gesture -> action
         }
         return map;
     }
 
-    public async Task SetGestureAsync(byte side, byte gesture, byte action)
+    public async Task SetGestureAsync(byte side, byte control, byte gesture, byte action)
     {
-        _gestures = new Dictionary<(byte, byte), byte>(_gestures) { [(side, gesture)] = action };
+        _gestures = new Dictionary<(byte, byte, byte), byte>(_gestures) { [(side, control, gesture)] = action };
         OnPropertyChanged(nameof(GestureMap));
-        Fire(Cmd.SetGesture, new byte[] { 0x01, side, 0x01, gesture, action });
+        Fire(Cmd.SetGesture, new byte[] { 0x01, side, control, gesture, action });
         await Task.Delay(250);
         Fire(Cmd.GetGesture); // read back what the buds actually stored
     }
@@ -601,7 +604,9 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
     public Task SetBassAsync(bool enabled, int level)
     {
         BassEnabled = enabled; BassLevel = Math.Clamp(level, 1, 5);
-        Fire(Cmd.SetBass, new byte[] { (byte)(enabled ? 1 : 0), (byte)(BassLevel * 2) });
+        // Most models take level x2 (2..10); three-step models only take 5 or 10.
+        byte wire = DeviceCatalog.ThreeStageBass(BaseModel) ? (byte)(BassLevel >= 4 ? 10 : 5) : (byte)(BassLevel * 2);
+        Fire(Cmd.SetBass, new byte[] { (byte)(enabled ? 1 : 0), wire });
         return Task.Delay(150);
     }
     public Task SetLatencyAsync(bool on)
@@ -629,16 +634,31 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
     public Task RingAsync(bool left, bool on)
     {
         if (left) RingingLeft = on; else RingingRight = on;
-        Fire(Cmd.Ring, new byte[] { (byte)(left ? 0x02 : 0x03), (byte)(on ? 0x01 : 0x00) });
+        Fire(Cmd.Ring, RingPayload(left, on));
         return Task.Delay(150);
     }
     public Task RingStopAsync()
     {
         // Stop BOTH sides: a left-only stop leaves a ringing right bud going,
         // which is exactly what "Stop does nothing" looks like.
-        Fire(Cmd.Ring, new byte[] { 0x02, 0x00 });
-        Fire(Cmd.Ring, new byte[] { 0x03, 0x00 });
+        RingingLeft = RingingRight = false;
+        if (BaseModel == "B181" || DeviceCatalog.SingleBody(BaseModel)) Fire(Cmd.Ring, RingPayload(true, false));
+        else
+        {
+            Fire(Cmd.Ring, new byte[] { 0x02, 0x00 });
+            Fire(Cmd.Ring, new byte[] { 0x03, 0x00 });
+        }
         return Task.Delay(150);
+    }
+
+    /// <summary>Ring payload per family (ear-web): Ear (1) takes one byte; headphones and
+    /// the neckband are one body (device 6); everything else picks a bud (2 left, 3 right).</summary>
+    private byte[] RingPayload(bool left, bool on)
+    {
+        byte v = (byte)(on ? 1 : 0);
+        if (BaseModel == "B181") return new[] { v };
+        if (DeviceCatalog.SingleBody(BaseModel)) return new byte[] { 0x06, v };
+        return new byte[] { (byte)(left ? 0x02 : 0x03), v };
     }
     public Task LaunchEarFitTestAsync()
     {
