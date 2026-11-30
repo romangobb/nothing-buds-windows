@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Custom NothingBuds installer: a single exe with the published app packed inside
+       (payload.zip, made by build-installer.ps1). Also works as the uninstaller (with the uninstall switch). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>NothingBuds-Setup</AssemblyName>
+    <RootNamespace>NothingBudsSetup</RootNamespace>
+    <ApplicationIcon>..\Assets\app.ico</ApplicationIcon>
+    <Version>1.2.0</Version>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\Assets\Fonts\ndot_55.otf" Link="Assets\ndot_55.otf" />
+    <Resource Include="..\Assets\Fonts\inter_variable.ttf" Link="Assets\inter_variable.ttf" />
+    <Resource Include="..\Assets\Buds\hoothoot_black_left.png" Link="Assets\left.png" />
+    <Resource Include="..\Assets\Buds\hoothoot_black_right.png" Link="Assets\right.png" />
+    <EmbeddedResource Include="payload.zip" LogicalName="payload.zip" Condition="Exists('payload.zip')" />
+    <!-- The small standalone uninstaller (this same program built without the payload) -->
+    <EmbeddedResource Include="uninstaller.exe" LogicalName="uninstaller.exe" Condition="Exists('uninstaller.exe')" />
+  </ItemGroup>
+
+</Project>

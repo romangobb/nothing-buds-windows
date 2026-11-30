@@ -3,3 +3,8 @@ obj/
 publish/
 installer/*.exe
 .vs/
+.taste-skill/
+Setup/payload.zip
+Setup/out/
+Setup/uninstaller.exe
+Setup/out-uninstall/

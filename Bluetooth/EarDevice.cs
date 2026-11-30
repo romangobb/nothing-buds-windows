@@ -121,6 +121,121 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
     private string _gestureSummary = "";
     public string GestureSummary { get => _gestureSummary; private set => Set(ref _gestureSummary, value); }
 
+    // ----- dual connection (shown only when the buds answer 0xC027) -----
+    public sealed record DualDevice(string Mac, string Name, bool Connected, bool IsSelf);
+    private bool? _dualEnabled;
+    public bool? DualEnabled { get => _dualEnabled; private set => Set(ref _dualEnabled, value); }
+    private List<DualDevice> _dualDevices = new();
+    public IReadOnlyList<DualDevice> DualDevices => _dualDevices;
+    private int _dualPages;
+    private int _dualTotal = -1;
+    private DateTime _dualListAt = DateTime.MinValue;
+
+    public void ReadDual() { Fire(Cmd.DualRead); }
+
+    public async Task SetDualAsync(bool on)
+    {
+        DualEnabled = on;
+        Fire(Cmd.SetDual, new byte[] { (byte)(on ? 1 : 0) });
+        await Task.Delay(400);
+        ReadDual();
+    }
+
+    public async Task DualConnectAsync(string mac, bool connect)
+    {
+        var payload = new byte[7];
+        payload[0] = (byte)(connect ? 1 : 0);
+        BluetoothEndPoint.ParseMac(mac.Replace('-', ':')).CopyTo(payload, 1);
+        Fire(Cmd.DualConnect, payload);
+        await Task.Delay(1500);
+        RequestDualList(reset: true, force: true);
+    }
+
+    /// <summary>Pages through the buds' device list. Never asks past the end: on the
+    /// CMF Buds 2a (fw 1.0.1.60) a 0xC028 start index beyond the list makes the
+    /// firmware hang and drop the whole Bluetooth link a few seconds later.</summary>
+    private void RequestDualList(bool reset, bool force = false)
+    {
+        if (reset)
+        {
+            // A burst of connection events must not turn into a burst of list requests.
+            if (!force && DateTime.UtcNow - _dualListAt < TimeSpan.FromSeconds(3)) return;
+            _dualListAt = DateTime.UtcNow;
+            _dualDevices = new(); _dualPages = 0; _dualTotal = -1;
+        }
+        else if (_dualTotal < 0 || _dualDevices.Count >= _dualTotal) return;
+        if (_dualPages++ >= 4) return;
+        Fire(Cmd.DualList, new byte[] { (byte)(_dualDevices.Count & 0xFF) });
+    }
+
+    private void ParseDualList(byte[] p)
+    {
+        // Layout: [total devices, start index, devices in this page, entries...]
+        if (p.Length < 3) return;
+        _dualTotal = p[0];
+        int count = p[2], off = 3, added = 0;
+        var list = new List<DualDevice>(_dualDevices);
+        for (int i = 0; i < count && off + 8 <= p.Length; i++)
+        {
+            byte flags = p[off];
+            string mac = string.Join(":", p.Skip(off + 1).Take(6).Select(b => b.ToString("X2")));
+            int nameLen = p[off + 7] & 0x7F;
+            string name = off + 8 + nameLen <= p.Length
+                ? Encoding.UTF8.GetString(p, off + 8, nameLen).Trim('\0') : "";
+            off += 8 + nameLen;
+            if (list.Any(x => x.Mac == mac)) continue;
+            list.Add(new DualDevice(mac, string.IsNullOrWhiteSpace(name) ? mac : name,
+                                    (flags & 0x0F) != 0, (flags & 0xF0) != 0));
+            added++;
+        }
+        _dualDevices = list;
+        OnPropertyChanged(nameof(DualDevices));
+        // Next page only while the buds still have devices we haven't seen.
+        if (added > 0 && _dualDevices.Count < _dualTotal) RequestDualList(reset: false);
+    }
+
+    /// <summary>Asks for the battery and waits for any reply frame.</summary>
+    private bool AnswersWithin(int ms)
+    {
+        using var got = new ManualResetEventSlim(false);
+        void H(ushort c, byte[] p) => got.Set();
+        _rf.FrameReceived += H;
+        try
+        {
+            _rf.Send(Cmd.Battery);
+            return got.Wait(ms);
+        }
+        catch { return false; }
+        finally { _rf.FrameReceived -= H; }
+    }
+
+    // ----- ear detection -----
+    private bool? _bothWorn;
+    /// <summary>True with both buds in the ears, false when either is out, null until the buds say.</summary>
+    public bool? BothWorn { get => _bothWorn; private set => Set(ref _bothWorn, value); }
+
+    private void ParseWear(byte[] p)
+    {
+        if (p.Length < 3 || !Profile.HasInEar) return;
+        bool anyOut = false, anyReported = false;
+        for (int i = 0; i < p[0] && 2 + i * 2 < p.Length; i++)
+        {
+            byte side = p[1 + i * 2], st = p[2 + i * 2];
+            if (side is not (2 or 3)) continue;       // 0 = padding / case
+            anyReported = true;
+            if ((st & 0x08) == 0) anyOut = true; // bit 3 = this bud is in an ear
+        }
+        if (!anyReported) return;
+        Services.Log.Info($"Wear: {(anyOut ? "a bud is out" : "both buds in")} ({Convert.ToHexString(p)})");
+        BothWorn = !anyOut;
+    }
+
+    /// <summary>Touch controls as reported by the buds: (side, gesture) -> action code.</summary>
+    private Dictionary<(byte side, byte control, byte gesture), byte> _gestures = new();
+    public IReadOnlyDictionary<(byte side, byte control, byte gesture), byte> GestureMap => _gestures;
+    public GestureFamily? GestureFamily => Gestures.For(BaseModel);
+    public bool GesturesSupported => GestureFamily != null && _gestures.Count > 0;
+
     // Hero images + colorways.
     private string _color = "";
     public string SelectedColor
@@ -234,7 +349,38 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
     {
         Status = "Connecting…";
         _eqConfirmed = null;
-        await Task.Run(() => _rf.Connect(Mac, 15, timeoutMs), ct);
+        await Task.Run(() =>
+        {
+            Exception? last = null;
+            foreach (int ch in ControlChannels.For(Mac, Profile.ModelId))
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    _rf.Connect(Mac, ch, timeoutMs);
+                    // Some channels accept the connection but never answer (on the CMF Buds
+                    // Pro 2 the service lookup can land on one). Only a reply counts.
+                    if (!AnswersWithin(2000))
+                    {
+                        _rf.Disconnect();
+                        NothingBuds.Services.Log.Info($"Channel {ch} on {Mac} connected but stayed silent, trying the next");
+                        last = new System.IO.IOException($"Channel {ch} on {Mac} is silent");
+                        continue;
+                    }
+                    ControlChannels.Remember(Mac, _rf.Channel);
+                    NothingBuds.Services.Log.Info(ch < 0
+                        ? $"Connected {Mac} via service lookup (RFCOMM channel {_rf.Channel})"
+                        : $"Connected {Mac} on RFCOMM channel {ch}");
+                    return;
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or TimeoutException)
+                {
+                    NothingBuds.Services.Log.Info($"Channel {ch} on {Mac} failed: {ex.Message}");
+                    last = ex;
+                }
+            }
+            throw last ?? new System.IO.IOException($"No control channel answered on {Mac}");
+        }, ct);
         Connected = true;
         Status = "Connected";
         await DetectEqStyleAsync(ct);
@@ -303,6 +449,7 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
             (Cmd.InEarRead, () => Profile.HasInEar),
             (Cmd.LatencyRead, () => true),
             (Cmd.GetGesture, () => true),
+            (Cmd.DualRead, () => true),
             (Cmd.AncRead, () => Profile.HasAnc),
             (Cmd.AdvancedEqRead, () => true),
             (Cmd.BassRead, () => Profile.HasBass),
@@ -314,7 +461,8 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
             if (gate()) Fire(cmd);
             try { await Task.Delay(110, ct); } catch (TaskCanceledException) { return; }
         }
-        if (Connected && IsCustomMode && CustomSupported) Fire(Cmd.CustomEqRead);
+        // Read the saved custom curve even off Custom, so the Sound page can show it.
+        if (Connected && CustomSupported) Fire(Cmd.CustomEqRead);
         try { await Task.Delay(300, ct); } catch (TaskCanceledException) { }
         if (Connected) Status = "Connected";
     }
@@ -350,7 +498,10 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
                     break;
                 case Cmd.RespAnc:
                 case Cmd.EventAnc:
-                    if (p.Length >= 2) Anc = AncWire.FromWire(p[1]);
+                    // The mode sits in the last [01, mode, 00] group: B172 sends just
+                    // that group, B185 (Buds 2a) prefixes another one: 02 01 00 01 <mode> 00.
+                    if (p.Length >= 3 && p.Length % 3 == 0) Anc = AncWire.FromWire(p[^2]);
+                    else if (p.Length >= 2) Anc = AncWire.FromWire(p[1]);
                     else if (p.Length >= 1) Anc = AncWire.FromWire(p[0]);
                     break;
                 case Cmd.RespBass:
@@ -367,6 +518,28 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
                     break;
                 case Cmd.RespGesture:
                     GestureSummary = DescribeGestures(p);
+                    _gestures = ParseGestures(p);
+                    OnPropertyChanged(nameof(GestureMap));
+                    OnPropertyChanged(nameof(GesturesSupported));
+                    break;
+                case Cmd.GestureAck:
+                    break;
+                case Cmd.EventWear:
+                    ParseWear(p);
+                    break;
+                case Cmd.RespDual:
+                    if (p.Length >= 1)
+                    {
+                        DualEnabled = p[0] == 1;
+                        if (DualEnabled == true) RequestDualList(reset: true);
+                        else { _dualDevices = new(); OnPropertyChanged(nameof(DualDevices)); }
+                    }
+                    break;
+                case Cmd.RespDualList:
+                    ParseDualList(p);
+                    break;
+                case Cmd.EventDual:
+                    if (DualEnabled == true) RequestDualList(reset: true);
                     break;
                 case Cmd.RespCustomEq:
                     {
@@ -408,6 +581,28 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
         if (l.HasValue) { BatteryLeft = l; ChargingLeft = cl; }
         if (r.HasValue) { BatteryRight = r; ChargingRight = cr; }
         if (c.HasValue) { BatteryCase = c; ChargingCase = cc; }
+    }
+
+    private static Dictionary<(byte, byte, byte), byte> ParseGestures(byte[] p)
+    {
+        var map = new Dictionary<(byte, byte, byte), byte>();
+        if (p.Length < 1) return map;
+        for (int i = 0; i < p[0]; i++)
+        {
+            int o = 1 + i * 4;
+            if (o + 3 >= p.Length) break;
+            map[(p[o], p[o + 1], p[o + 2])] = p[o + 3]; // device, control, gesture -> action
+        }
+        return map;
+    }
+
+    public async Task SetGestureAsync(byte side, byte control, byte gesture, byte action)
+    {
+        _gestures = new Dictionary<(byte, byte, byte), byte>(_gestures) { [(side, control, gesture)] = action };
+        OnPropertyChanged(nameof(GestureMap));
+        Fire(Cmd.SetGesture, new byte[] { 0x01, side, control, gesture, action });
+        await Task.Delay(250);
+        Fire(Cmd.GetGesture); // read back what the buds actually stored
     }
 
     private static string DescribeGestures(byte[] p)
@@ -457,7 +652,9 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
     public Task SetBassAsync(bool enabled, int level)
     {
         BassEnabled = enabled; BassLevel = Math.Clamp(level, 1, 5);
-        Fire(Cmd.SetBass, new byte[] { (byte)(enabled ? 1 : 0), (byte)(BassLevel * 2) });
+        // Most models take level x2 (2..10); three-step models only take 5 or 10.
+        byte wire = DeviceCatalog.ThreeStageBass(BaseModel) ? (byte)(BassLevel >= 4 ? 10 : 5) : (byte)(BassLevel * 2);
+        Fire(Cmd.SetBass, new byte[] { (byte)(enabled ? 1 : 0), wire });
         return Task.Delay(150);
     }
     public Task SetLatencyAsync(bool on)
@@ -485,16 +682,31 @@ public sealed class EarDevice : INotifyPropertyChanged, IDisposable
     public Task RingAsync(bool left, bool on)
     {
         if (left) RingingLeft = on; else RingingRight = on;
-        Fire(Cmd.Ring, new byte[] { (byte)(left ? 0x02 : 0x03), (byte)(on ? 0x01 : 0x00) });
+        Fire(Cmd.Ring, RingPayload(left, on));
         return Task.Delay(150);
     }
     public Task RingStopAsync()
     {
         // Stop BOTH sides: a left-only stop leaves a ringing right bud going,
         // which is exactly what "Stop does nothing" looks like.
-        Fire(Cmd.Ring, new byte[] { 0x02, 0x00 });
-        Fire(Cmd.Ring, new byte[] { 0x03, 0x00 });
+        RingingLeft = RingingRight = false;
+        if (BaseModel == "B181" || DeviceCatalog.SingleBody(BaseModel)) Fire(Cmd.Ring, RingPayload(true, false));
+        else
+        {
+            Fire(Cmd.Ring, new byte[] { 0x02, 0x00 });
+            Fire(Cmd.Ring, new byte[] { 0x03, 0x00 });
+        }
         return Task.Delay(150);
+    }
+
+    /// <summary>Ring payload per family (ear-web): Ear (1) takes one byte; headphones and
+    /// the neckband are one body (device 6); everything else picks a bud (2 left, 3 right).</summary>
+    private byte[] RingPayload(bool left, bool on)
+    {
+        byte v = (byte)(on ? 1 : 0);
+        if (BaseModel == "B181") return new[] { v };
+        if (DeviceCatalog.SingleBody(BaseModel)) return new byte[] { 0x06, v };
+        return new byte[] { (byte)(left ? 0x02 : 0x03), v };
     }
     public Task LaunchEarFitTestAsync()
     {

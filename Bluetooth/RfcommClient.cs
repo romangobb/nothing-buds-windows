@@ -54,6 +54,11 @@ public sealed class BluetoothEndPoint : System.Net.EndPoint
     }
 
     /// <summary>30-byte SOCKADDR_BTH: family(2) + btAddr-LE(8) + serviceGuid(16: zero) + port(4 LE).</summary>
+    /// <summary>The Nothing/CMF control (SPP) service, the same on every model (ear-web bluetooth_socket.js).</summary>
+    public static readonly Guid NothingService = new("aeac4a03-dff5-498f-843a-34487cf133eb");
+
+    /// <summary>channel -1 = "find it for me": port 0 plus the service GUID makes
+    /// Windows run an SDP lookup for the Nothing control service.</summary>
     public static byte[] ToSockaddr(string mac, int channel)
     {
         byte[] sa = new byte[30];
@@ -61,6 +66,11 @@ public sealed class BluetoothEndPoint : System.Net.EndPoint
         byte[] m = ParseMac(mac);
         Array.Reverse(m);
         Array.Copy(m, 0, sa, 2, 6);
+        if (channel < 0)
+        {
+            NothingService.ToByteArray().CopyTo(sa, 10); // serviceClassId (GUID layout)
+            channel = 0;
+        }
         uint port = (uint)channel;
         sa[26] = (byte)(port & 0xFF);
         sa[27] = (byte)((port >> 8) & 0xFF);
@@ -68,6 +78,34 @@ public sealed class BluetoothEndPoint : System.Net.EndPoint
         sa[29] = (byte)((port >> 24) & 0xFF);
         return sa;
     }
+}
+
+/// <summary>The Nothing control channel differs per model, so try the known
+/// ones in order and remember whichever answered for each MAC.</summary>
+public static class ControlChannels
+{
+    // 15: CMF Buds Pro 2 (B172), 6: CMF Buds 2a (B185), both live-verified.
+    // 15: CMF Buds Pro 2 (original author), 16: CMF Buds Pro 2 (B172, a second unit), 6: CMF Buds 2a.
+    private static readonly int[] Known = { 15, 16, 6 };
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _byMac = new();
+
+    // Model -> channel it is known to use, tried first so connect skips a timeout.
+    private static readonly Dictionary<string, int> _byModel = new() { ["B172"] = 15, ["B185"] = 6 };
+
+    /// <summary>Order to try: the channel that worked before, then an SDP lookup of the
+    /// Nothing service (-1, works on any model), then known channels as a fallback.</summary>
+    public static IEnumerable<int> For(string mac, string? modelId = null)
+    {
+        mac = BluetoothEndPoint.Normalize(mac);
+        var seen = new HashSet<int>();
+        if (_byMac.TryGetValue(mac, out int ch) && seen.Add(ch)) yield return ch;
+        if (seen.Add(-1)) yield return -1;
+        if (modelId != null && _byModel.TryGetValue(modelId, out int m) && seen.Add(m)) yield return m;
+        foreach (int k in Known) if (seen.Add(k)) yield return k;
+    }
+
+    public static void Remember(string mac, int channel) =>
+        _byMac[BluetoothEndPoint.Normalize(mac)] = channel;
 }
 
 /// <summary>Blocking RFCOMM socket with background reader, frame reassembly and opId sequencing.</summary>
@@ -144,6 +182,13 @@ public sealed class RfcommClient : IDisposable
                 Native.closesocket(s);
                 throw new IOException($"RFCOMM connect to {mac}:{channel} failed (SO_ERROR {optErr})");
             }
+        }
+        if (channel < 0)
+        {
+            var peer = new byte[30]; int len = 30;
+            if (Native.getpeername(s, peer, ref len) == 0)
+                channel = peer[26] | peer[27] << 8;
+            if (channel <= 0) channel = -1; // Windows hid the number: keep using the lookup
         }
         nb = 0;
         Native.ioctlsocket(s, -2147195266, ref nb); // back to blocking
@@ -271,6 +316,8 @@ public sealed class RfcommClient : IDisposable
         internal static extern int getsockopt(IntPtr s, int level, int optname, ref int optval, ref int optlen);
         [DllImport("ws2_32.dll")]
         internal static extern int WSAGetLastError();
+        [DllImport("ws2_32.dll", SetLastError = true)]
+        internal static extern int getpeername(IntPtr s, byte[] addr, ref int namelen);
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct timeval { public int tv_sec; public int tv_usec; }
